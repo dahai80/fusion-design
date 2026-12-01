@@ -183,12 +183,17 @@ pub fn design_intel_search(q: &str, kind: &str, limit: usize) -> Resp {
 }
 
 pub fn tokens(state: &Arc<AppState>, ds: &str, theme: &str) -> Resp {
-    let mut reg = state.registry.lock().unwrap();
+    // Issue #56: this handler used to flip the registry-global theme as a side
+    // effect (activate_theme) — a GET that mutated shared state. The eval suite
+    // runs design tasks concurrently, so a d04 dark fetch raced d03's
+    // /api/design-systems read and flipped the advertised theme. Nothing
+    // consumes the global (the web UI themes client-side via shell-sync), so
+    // the requested theme now stays local to the response.
+    let reg = state.registry.lock().unwrap();
     let theme = match theme {
         "dark" => fd_design_system::Theme::Dark,
         _ => fd_design_system::Theme::Light,
     };
-    reg.activate_theme(theme);
     match reg.get(ds) {
         Some(system) => {
             // Issue #42: token panel needs name/value pairs (CSS vars replace
@@ -1935,6 +1940,18 @@ mod contract_tests {
             .find(|t| t["name"] == "color.bg")
             .expect("color.bg");
         assert_eq!(bg["value"], "#1C1C1E", "dark overlay applied: {bg}");
+    }
+
+    #[tokio::test]
+    async fn contract_tokens_get_has_no_global_side_effect() {
+        // Issue #56: GET /api/tokens used to flip the registry-global theme;
+        // /api/design-systems then advertised a theme another concurrent
+        // request had just overwritten. The read must be side-effect-free.
+        let state = seeded_state().0;
+        let v = json_of(tokens(&state, "apple-hig", "dark")).await;
+        assert_eq!(v["theme"], "Dark", "{v}");
+        let v = json_of(design_systems(&state)).await;
+        assert_eq!(v["theme"], "Light", "{v}");
     }
 
     #[tokio::test]
