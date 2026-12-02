@@ -38,6 +38,8 @@ fd-codegen = { path = "../fd-codegen" }
 fd-design-system = { path = "../fd-design-system" }
 fd-export = { path = "../fd-export" }
 fd-design-lint = { path = "../fd-design-lint" }
+# Issue #58: verify-proposal parses agent HTML proposals into PenDocuments (A-2 leaf crate).
+fd-html-parser = { path = "../fd-html-parser" }
 fd-search = { path = "../fd-search" }
 fd-ecosystem = { path = "../fd-ecosystem" }
 fd-host-desk = { path = "../fd-host-desk" }
