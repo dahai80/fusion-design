@@ -216,6 +216,30 @@ pub enum Command {
         #[arg(long, default_value = "apple-hig")]
         design_system: String,
     },
+    /// Export a design system's tokens as typed agent context (issue #58 pull)
+    TokensExport {
+        #[arg(long, default_value = "apple-hig")]
+        design_system: String,
+        #[arg(long, value_enum, default_value = "light")]
+        theme: ThemeModeArg,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Also deliver via fd-ecosystem IPC (LinkMessage action=design-tokens-export)
+        #[arg(long)]
+        ipc_base: Option<PathBuf>,
+    },
+    /// Verify an agent component proposal against the design lint gate (issue #58 write-back)
+    VerifyProposal {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        design_system: Option<String>,
+        #[arg(long, value_enum, default_value = "desigma")]
+        profile: LintProfileArg,
+        /// Also deliver the verdict via fd-ecosystem IPC (action=proposal-verify-done)
+        #[arg(long)]
+        ipc_base: Option<PathBuf>,
+    },
     /// Design-spec lint: PenDocument → LintResult
     Lint {
         #[arg(long)]
@@ -637,6 +661,18 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::TokenCSS { design_system } => {
             commands::design_system::token_css(design_system).await
         }
+        Command::TokensExport {
+            design_system,
+            theme,
+            out,
+            ipc_base,
+        } => commands::tokens_export::run(design_system, theme, out, ipc_base).await,
+        Command::VerifyProposal {
+            file,
+            design_system,
+            profile,
+            ipc_base,
+        } => commands::verify_proposal::run(file, design_system, profile, ipc_base).await,
         Command::Lint {
             input,
             design_system,

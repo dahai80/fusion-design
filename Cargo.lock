@@ -626,7 +626,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fd-ai-adapter"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "fd-canvas-core"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "fd-css-utils",
  "serde",
@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "fd-cli"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "clap",
@@ -673,6 +673,7 @@ dependencies = [
  "fd-ecosystem",
  "fd-export",
  "fd-host-desk",
+ "fd-html-parser",
  "fd-search",
  "futures",
  "serde",
@@ -686,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "fd-codegen"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "fd-canvas-core",
@@ -699,14 +700,14 @@ dependencies = [
 
 [[package]]
 name = "fd-css-utils"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "fd-design-lint"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "fd-canvas-core",
@@ -719,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "fd-design-system"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "fd-canvas-core",
  "serde",
@@ -730,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "fd-ecosystem"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "fd-canvas-core",
@@ -745,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "fd-export"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "fd-canvas-core",
  "fd-design-system",
@@ -761,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "fd-host-desk"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "serde",
@@ -775,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "fd-host-web"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
@@ -790,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "fd-html-parser"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "fd-canvas-core",
@@ -800,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "fd-search"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "csv",
  "serde",
@@ -811,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "fd-server"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -835,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "fd-skills"
-version = "0.1.35"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
