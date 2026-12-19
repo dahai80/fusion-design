@@ -151,6 +151,19 @@ case "${1:-}" in
             echo "build first: cargo build --release -p fd-server" >&2
             exit 1
         fi
+        # Issue #60: fail fast when the registered port is occupied by another
+        # service instead of a stale own process. Observed on 2026-12-19: an
+        # orphan office-api uvicorn held 11493 while supervisor reported
+        # fusion-design Stopped — the old flow surfaced only "start failed"
+        # and the generic bind-error tail. Never kill the other process
+        # implicitly; identify it and point at the port-registry owner.
+        occupant="$(lsof -nP -iTCP:$PORT -sTCP:LISTEN 2>/dev/null | tail -n +2 || true)"
+        if [ -n "$occupant" ]; then
+            echo "port $PORT is already listening but this service is not running (stale listener or another app)" >&2
+            echo "port occupant: $occupant" >&2
+            echo "port $PORT is registered to fusion-design (architecture/port-registry.yaml) — stop the occupant before starting" >&2
+            exit 1
+        fi
         nohup "$BIN" >> "$LOG_FILE" 2>&1 &
         echo $! > "$PID_FILE"
         sleep 1
