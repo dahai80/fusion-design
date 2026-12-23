@@ -370,6 +370,29 @@ fn attach_route_bearer(
 
 /// Async variants (used by the `fd-ecosystem` task queue).
 impl FusionMlxClient {
+    /// Fetches the /v1/models catalog from the resolved endpoint. Used by the
+    /// server layer to align a configured model id against what the inference
+    /// backend actually serves (nightly-20261223: the hardcoded 4B id 404ed
+    /// after fusion-mlx renamed its loaded model to the mtp variant).
+    pub async fn list_models(&self) -> anyhow::Result<Vec<String>> {
+        let url = format!("{}/v1/models", self.endpoint);
+        let resp = self.authed(self.http.get(&url)).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            anyhow::bail!("fusion-mlx GET /v1/models HTTP {}", status.as_u16());
+        }
+        #[derive(serde::Deserialize)]
+        struct ModelsResp {
+            data: Vec<ModelEntry>,
+        }
+        #[derive(serde::Deserialize)]
+        struct ModelEntry {
+            id: String,
+        }
+        let parsed: ModelsResp = resp.json().await?;
+        Ok(parsed.data.into_iter().map(|m| m.id).collect())
+    }
+
     pub async fn chat_async(
         &self,
         model: &str,
