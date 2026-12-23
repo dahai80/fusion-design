@@ -35,8 +35,86 @@ fn resolve_model(explicit: &Option<String>) -> String {
     }
     match std::env::var("FUSION_MLX_MODEL") {
         Ok(m) if !m.trim().is_empty() => m.trim().to_string(),
-        _ => "mlx-community--Qwen3.5-4B-MLX-4bit".to_string(),
+        _ => "qwen3.5-4b-4bit-mtp".to_string(),
     }
+}
+
+// nightly-20261223 (issue #62): fusion-mlx 0.10.88 renamed its loaded 4B model
+// id (mtp variant) and every generate/iterate call 404ed on the stale
+// hardcoded id. Deterministic guard: before the first model call, check the
+// request id against the backend's /v1/models catalog; when absent, fall back
+// to a chat-capable entry (keyword preference first, known non-chat families
+// excluded) and log loudly. Catalog-fetch failure keeps the requested id so
+// the failure mode stays the honest 404.
+const NON_CHAT_MODEL_MARKERS: [&str; 8] = [
+    "bge", "embed", "rerank", "whisper", "tts", "ltx", "clip", "image",
+];
+
+fn is_non_chat_model(id: &str) -> bool {
+    let lower = id.to_lowercase();
+    NON_CHAT_MODEL_MARKERS.iter().any(|k| lower.contains(k))
+}
+
+async fn align_model_to_catalog(
+    client: &fd_ai_adapter::FusionMlxClient,
+    requested: &str,
+    prefer: &[&str],
+) -> String {
+    let models = match client.list_models().await {
+        Ok(m) if !m.is_empty() => m,
+        Ok(_) => {
+            tracing::warn!(
+                model = %requested,
+                "model catalog empty, using requested id as-is"
+            );
+            return requested.to_string();
+        }
+        Err(e) => {
+            tracing::warn!(
+                model = %requested,
+                error = %e,
+                "model catalog unavailable, using requested id as-is"
+            );
+            return requested.to_string();
+        }
+    };
+    if models.iter().any(|m| m == requested) {
+        return requested.to_string();
+    }
+    match pick_catalog_fallback(&models, prefer) {
+        Some(hit) => {
+            tracing::warn!(
+                requested = %requested,
+                fallback = %hit,
+                catalog = ?models,
+                "requested model not in backend catalog, falling back to a catalog entry"
+            );
+            hit
+        }
+        None => {
+            tracing::warn!(
+                model = %requested,
+                catalog = ?models,
+                "no chat-capable model in backend catalog, using requested id as-is"
+            );
+            requested.to_string()
+        }
+    }
+}
+
+// Pure selection, called only when `requested` is absent from the catalog:
+// first keyword-preferred chat-capable entry, else first chat-capable entry,
+// else None (no candidate — caller keeps the requested id).
+fn pick_catalog_fallback(models: &[String], prefer: &[&str]) -> Option<String> {
+    for kw in prefer {
+        if let Some(hit) = models
+            .iter()
+            .find(|m| m.to_lowercase().contains(kw) && !is_non_chat_model(m))
+        {
+            return Some(hit.clone());
+        }
+    }
+    models.iter().find(|m| !is_non_chat_model(m)).cloned()
 }
 
 /// Builds the model client (endpoint resolution chain reuses fd-ai-adapter:
@@ -265,8 +343,7 @@ pub async fn generate(state: &Arc<AppState>, body: &[u8]) -> Resp {
         );
     }
     let page = req.page.unwrap_or_else(|| "page-1".to_string());
-    let model = resolve_model(&req.model);
-    tracing::info!(page = %page, model = %model, "api/generate: text-to-UI");
+    let requested_model = resolve_model(&req.model);
 
     // issue#44: design-intel context injection — search the embedded dataset
     // (style/palette/typography/UX guidelines/diagrams) by the user prompt and
@@ -292,6 +369,8 @@ pub async fn generate(state: &Arc<AppState>, body: &[u8]) -> Resp {
             )
         }
     };
+    let model = align_model_to_catalog(&client, &requested_model, &["qwen"]).await;
+    tracing::info!(page = %page, model = %model, "api/generate: text-to-UI");
     let skills = fd_ai_adapter::DesignSkills::new(client, model);
     // The 4B model occasionally truncates JSON (beyond what the parse_ui_json
     // repair chain can fix); retry once before declaring failure.
@@ -417,13 +496,7 @@ pub async fn iterate(state: &Arc<AppState>, body: &[u8]) -> Resp {
             );
         }
     }
-    let model = resolve_model(&req.model);
-    tracing::info!(
-        session = %req.session,
-        model = %model,
-        region = region.as_ref().map(|r| r.len()).unwrap_or(0),
-        "api/iterate: conversational iteration"
-    );
+    let requested_model = resolve_model(&req.model);
 
     let client = match build_client() {
         Ok(c) => c,
@@ -434,6 +507,13 @@ pub async fn iterate(state: &Arc<AppState>, body: &[u8]) -> Resp {
             )
         }
     };
+    let model = align_model_to_catalog(&client, &requested_model, &["qwen"]).await;
+    tracing::info!(
+        session = %req.session,
+        model = %model,
+        region = region.as_ref().map(|r| r.len()).unwrap_or(0),
+        "api/iterate: conversational iteration"
+    );
     let sys = crate::prompt::ITERATE_SYS;
     let changelog = crate::prompt::changelog_of(&sess);
     let user_base = crate::prompt::build_iterate_user(
@@ -579,9 +659,19 @@ pub async fn restore(state: &Arc<AppState>, body: &[u8]) -> Resp {
     // has a high structural corruption rate (observed: large runs of missing
     // quotes/colons); Qwen2.5-VL-7B output structure is reliable. The request
     // model field can override.
-    let model = req
+    let requested_model = req
         .model
         .unwrap_or_else(|| VISION_MODEL_DEFAULT.to_string());
+    let client = match build_client() {
+        Ok(c) => c,
+        Err(e) => {
+            return err_json(
+                hyper::StatusCode::BAD_GATEWAY,
+                &format!("failed to build model client: {e}"),
+            )
+        }
+    };
+    let model = align_model_to_catalog(&client, &requested_model, &["vl"]).await;
     tracing::info!(page = %page, model = %model, b64_len = req.image_base64.len(), "api/restore: screenshot restore");
 
     // base64 -> temp file -> screenshot_to_ui (multimodal vision path), deleted
@@ -1525,6 +1615,27 @@ mod tests {
         let long = "加暗黑模式环形进度带动画";
         let got = truncate(long, 5);
         assert!(got.ends_with('…') && got.chars().count() == 6);
+    }
+
+    // nightly-20261223 (issue #62): the catalog fallback must never hand an
+    // embedding/image model id to a text-to-UI call.
+    #[test]
+    fn pick_catalog_fallback_prefers_keyword_and_skips_non_chat() {
+        let catalog = vec![
+            "bge-m3".to_string(),
+            "ltx-2.5-mlx-q8".to_string(),
+            "Qwen--Qwen3-8B".to_string(),
+            "mlx-community--Inkling-2-Mini-4bit".to_string(),
+        ];
+        // Requested id absent, qwen keyword wins over catalog order.
+        let got = pick_catalog_fallback(&catalog, &["qwen"]).expect("fallback");
+        assert_eq!(got, "Qwen--Qwen3-8B");
+        // No keyword hit: first chat-capable entry (embedding/video skipped).
+        let got = pick_catalog_fallback(&catalog, &["mistral"]).expect("fallback");
+        assert_eq!(got, "Qwen--Qwen3-8B");
+        // Catalog of only non-chat models: no candidate.
+        let non_chat = vec!["bge-m3".to_string(), "whisper-small".to_string()];
+        assert_eq!(pick_catalog_fallback(&non_chat, &["qwen"]), None);
     }
 
     #[test]
