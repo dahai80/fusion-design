@@ -46,6 +46,17 @@ fn resolve_model(explicit: &Option<String>) -> String {
 // to a chat-capable entry (keyword preference first, known non-chat families
 // excluded) and log loudly. Catalog-fetch failure keeps the requested id so
 // the failure mode stays the honest 404.
+//
+// nightly-20261225 (issue #64): the gateway catalog is a union of every
+// healthy route node, including cloud upstream ids. With the engine down the
+// local ids dropped out of that union and the fallback picked the cloud-routed
+// qwen3.7-max (matches the "qwen" keyword), which 502ed on the dead upstream —
+// and silently violated the 100% offline constraint. Fallback candidates are
+// now intersected with the engine's own /v1/models (local truth): if the
+// engine is unreachable or exposes no candidate, the requested id is kept and
+// the failure stays honest. Conversely, an id the engine exposes is kept even
+// when the gateway union omits it (gateway catalog lag after an engine
+// restart) — the gateway still routes engine ids.
 const NON_CHAT_MODEL_MARKERS: [&str; 8] = [
     "bge", "embed", "rerank", "whisper", "tts", "ltx", "clip", "image",
 ];
@@ -81,21 +92,37 @@ async fn align_model_to_catalog(
     if models.iter().any(|m| m == requested) {
         return requested.to_string();
     }
-    match pick_catalog_fallback(&models, prefer) {
+    // Local truth first: only engine-exposed ids are eligible substitutes.
+    let engine_models = client.list_engine_models().await;
+    // The engine catalog outranks the gateway union: the gateway can lag
+    // behind an engine restart and drop local ids from its advertised list
+    // while still routing them fine (nightly-20261225 upstream behavior).
+    if engine_models.iter().any(|m| m == requested) {
+        return requested.to_string();
+    }
+    if engine_models.is_empty() {
+        tracing::warn!(
+            model = %requested,
+            "engine catalog unavailable or empty, no local fallback possible, using requested id as-is"
+        );
+        return requested.to_string();
+    }
+    let local: Vec<String> = engine_local_subset(&models, &engine_models);
+    match pick_catalog_fallback(&local, prefer) {
         Some(hit) => {
             tracing::warn!(
                 requested = %requested,
                 fallback = %hit,
-                catalog = ?models,
-                "requested model not in backend catalog, falling back to a catalog entry"
+                engine_models = ?engine_models,
+                "requested model not in backend catalog, falling back to an engine-local catalog entry"
             );
             hit
         }
         None => {
             tracing::warn!(
                 model = %requested,
-                catalog = ?models,
-                "no chat-capable model in backend catalog, using requested id as-is"
+                engine_models = ?engine_models,
+                "no chat-capable engine-local model in backend catalog, using requested id as-is"
             );
             requested.to_string()
         }
@@ -105,6 +132,17 @@ async fn align_model_to_catalog(
 // Pure selection, called only when `requested` is absent from the catalog:
 // first keyword-preferred chat-capable entry, else first chat-capable entry,
 // else None (no candidate — caller keeps the requested id).
+// Pure filter: keeps gateway-catalog ids the engine itself also exposes, in
+// catalog order. Cloud-routed ids (not present on the local engine) drop out,
+// so a fallback can never leave the offline boundary.
+fn engine_local_subset(models: &[String], engine_models: &[String]) -> Vec<String> {
+    models
+        .iter()
+        .filter(|m| engine_models.contains(m))
+        .cloned()
+        .collect()
+}
+
 fn pick_catalog_fallback(models: &[String], prefer: &[&str]) -> Option<String> {
     for kw in prefer {
         if let Some(hit) = models
@@ -1636,6 +1674,35 @@ mod tests {
         // Catalog of only non-chat models: no candidate.
         let non_chat = vec!["bge-m3".to_string(), "whisper-small".to_string()];
         assert_eq!(pick_catalog_fallback(&non_chat, &["qwen"]), None);
+    }
+
+    #[test]
+    fn engine_local_subset_drops_cloud_ids() {
+        // nightly-20261225: gateway catalog mixes local and cloud-routed ids;
+        // only ids the engine itself exposes are eligible fallback candidates.
+        let catalog = vec![
+            "qwen3.7-max".to_string(),
+            "Qwen--Qwen3-8B".to_string(),
+            "glm-5.3".to_string(),
+            "bge-m3".to_string(),
+        ];
+        let engine = vec![
+            "Qwen--Qwen3-8B".to_string(),
+            "bge-m3".to_string(),
+            "qwen3.5-4b-4bit-mtp".to_string(),
+        ];
+        let got = engine_local_subset(&catalog, &engine);
+        assert_eq!(
+            got,
+            vec!["Qwen--Qwen3-8B".to_string(), "bge-m3".to_string()]
+        );
+        // Engine unreachable/empty: nothing is eligible.
+        assert!(engine_local_subset(&catalog, &[]).is_empty());
+        // Fallback over the local subset never selects the cloud id.
+        assert_eq!(
+            pick_catalog_fallback(&got, &["qwen"]),
+            Some("Qwen--Qwen3-8B".to_string())
+        );
     }
 
     #[test]

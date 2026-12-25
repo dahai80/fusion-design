@@ -393,6 +393,59 @@ impl FusionMlxClient {
         Ok(parsed.data.into_iter().map(|m| m.id).collect())
     }
 
+    /// Fetches the /v1/models catalog from the fusion-mlx engine itself
+    /// (default 127.0.0.1:11434), bypassing the gateway. The gateway catalog
+    /// is a union of every healthy route node, including cloud upstream ids —
+    /// aligning a fallback against it can select a cloud id and silently break
+    /// the offline constraint (nightly-20261225: engine down dropped local ids
+    /// from the gateway catalog and the fallback picked the cloud-routed
+    /// qwen3.7-max, which 502ed). Engine-side ids are the local truth.
+    /// Empty result on any failure — callers must treat that as "cannot
+    /// validate locally" and keep the requested id instead of substituting.
+    pub async fn list_engine_models(&self) -> Vec<String> {
+        let base = std::env::var("FUSION_MLX_ENGINE_BASE_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "http://127.0.0.1:11434".to_string());
+        let url = format!("{base}/v1/models");
+        let mut req = self.http.get(&url);
+        if let Ok(key) = std::env::var("FUSION_MLX_ENGINE_KEY") {
+            if !key.trim().is_empty() {
+                req = req.bearer_auth(key.trim());
+            }
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, engine = %base, "list_engine_models: engine unreachable");
+                return Vec::new();
+            }
+        };
+        if !resp.status().is_success() {
+            tracing::warn!(
+                status = %resp.status(),
+                engine = %base,
+                "list_engine_models: engine returned non-2xx"
+            );
+            return Vec::new();
+        }
+        #[derive(serde::Deserialize)]
+        struct ModelsResp {
+            data: Vec<ModelEntry>,
+        }
+        #[derive(serde::Deserialize)]
+        struct ModelEntry {
+            id: String,
+        }
+        match resp.json::<ModelsResp>().await {
+            Ok(parsed) => parsed.data.into_iter().map(|m| m.id).collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "list_engine_models: failed to parse engine catalog");
+                Vec::new()
+            }
+        }
+    }
+
     pub async fn chat_async(
         &self,
         model: &str,
