@@ -78,6 +78,30 @@ resolve_client_key() {
     ' "$cfg"
 }
 
+# Issue #64: resolve the fusion-mlx engine key for direct engine-catalog
+# probes. Order: FUSION_MLX_ENGINE_KEY env, then the engine's own settings
+# (~/.fusion-mlx/settings.json auth.api_key) — the key the engine actually
+# accepts. The gateway config backends.fusion-mlx.api_key is NOT a reliable
+# source (live check: the engine 401s it). Never log or echo the key.
+resolve_engine_key() {
+    if [ -n "${FUSION_MLX_ENGINE_KEY:-}" ]; then
+        printf '%s' "$FUSION_MLX_ENGINE_KEY"
+        return 0
+    fi
+    local settings="${FUSION_MLX_SETTINGS:-$HOME/.fusion-mlx/settings.json}"
+    [ -f "$settings" ] || return 1
+    python3 - "$settings" <<'PYEOF'
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        key = (json.load(f).get("auth") or {}).get("api_key") or ""
+    if key:
+        print(key)
+except Exception:
+    pass
+PYEOF
+}
+
 # Issue #42: register the web workbench manifest with the shell registry
 # (fusion-gateway /api/v1/shell/manifests, admin-authed). Best-effort:
 # gateway may be down or unauthenticated — log and continue, never block
@@ -144,6 +168,20 @@ case "${1:-}" in
             else
                 echo "warning: FUSION_CLIENT_KEY not set and gateway config has no auth.api_keys[admin] - model-backed endpoints will return 502 (upstream 403)" >&2
                 echo "warning: FUSION_CLIENT_KEY unresolved - model-backed endpoints will return 502 (upstream 403)" >> "$LOG_FILE"
+            fi
+        fi
+        # Issue #64: the server probes the fusion-mlx engine directly
+        # (/v1/models on 127.0.0.1:11434) to keep model fallback inside the
+        # offline boundary. The engine requires its own API key — resolve it
+        # from env or the engine's own settings.json. Never log or echo the key.
+        if [ -z "${FUSION_MLX_ENGINE_KEY:-}" ]; then
+            if ek="$(resolve_engine_key)" && [ -n "$ek" ]; then
+                export FUSION_MLX_ENGINE_KEY="$ek"
+                echo "FUSION_MLX_ENGINE_KEY resolved from ~/.fusion-mlx/settings.json (auth.api_key)"
+                echo "FUSION_MLX_ENGINE_KEY resolved from ~/.fusion-mlx/settings.json (auth.api_key)" >> "$LOG_FILE"
+            else
+                echo "warning: FUSION_MLX_ENGINE_KEY not set and ~/.fusion-mlx/settings.json has no auth.api_key - engine-catalog alignment degrades to gateway-catalog only" >&2
+                echo "warning: FUSION_MLX_ENGINE_KEY unresolved - engine-catalog alignment degrades to gateway-catalog only" >> "$LOG_FILE"
             fi
         fi
         if [ ! -x "$BIN" ]; then
