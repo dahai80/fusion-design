@@ -15,6 +15,9 @@ source_of_truth:
 ---
 # Fusion-Design
 
+
+Part of the **Fusion** ecosystem: local-first AI infrastructure for Apple Silicon. Fusion-Design — Rust workspace (13 crates) for AI-assisted design on Apple Silicon: layout, typography, and visual generation for the Fusion ecosystem Explore the full stack on the [dahai80 GitHub profile](https://github.com/dahai80).
+<!-- readme-search-keywords -->
 [English](README.md) | [中文](README_CN.md)
 
 > Local offline AI visual design workbench for macOS — built on OpenPencil (Rust) + fusion-mlx local multimodal inference, embedded in Fusion-Desk WKWebView.
